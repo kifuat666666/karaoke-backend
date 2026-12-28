@@ -8,12 +8,20 @@ import yt_dlp
 app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}})
 
-PIPED_API_INSTANCES = [
+YOUTUBE_WATCH = "https://youtube.com" + "/watch?v="
+
+PIPED_INSTANCES = [
     "https://kavin.rocks",
     "https://adminforge.de",
     "https://projectsegfau.lt",
-    "https://r4fo.com",
-    "https://smnz.de"
+    "https://r4fo.com"
+]
+
+INVIDIOUS_INSTANCES = [
+    "https://nadeko.net",
+    "https://nerdvpn.de",
+    "https://yewtu.be",
+    "https://privacyredirect.com"
 ]
 
 def extract_video_id(url):
@@ -22,11 +30,13 @@ def extract_video_id(url):
     match = re.search(r"(?:youtube\.com\/(?:watch\?v=|embed\/|v\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})", url)
     return match.group(1) if match else None
 
-def fetch_from_piped(video_id):
-    headers = {"User-Agent": "Mozilla/5.0"}
-    for base in PIPED_API_INSTANCES:
+def fetch_audio_source(video_id):
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+
+    # Jalur 1: Piped API
+    for base in PIPED_INSTANCES:
         try:
-            r = requests.get(f"{base}/streams/{video_id}", headers=headers, timeout=6)
+            r = requests.get(f"{base}/streams/{video_id}", headers=headers, timeout=5)
             if r.status_code == 200:
                 data = r.json()
                 audio_streams = data.get("audioStreams", [])
@@ -43,7 +53,46 @@ def fetch_from_piped(video_id):
                     }
         except Exception:
             continue
-    return None
+
+    # Jalur 2: Invidious API
+    for base in INVIDIOUS_INSTANCES:
+        try:
+            r = requests.get(f"{base}/api/v1/videos/{video_id}", headers=headers, timeout=5)
+            if r.status_code == 200:
+                data = r.json()
+                adaptive = data.get("adaptiveFormats", [])
+                audio_streams = [f for f in adaptive if "audio" in f.get("type", "")]
+                if audio_streams:
+                    m4a = [a for a in audio_streams if "mp4" in a.get("type", "")]
+                    chosen = sorted(m4a or audio_streams, key=lambda x: int(x.get("bitrate", 0)), reverse=True)[0]
+                    return {
+                        "id": video_id,
+                        "title": data.get("title", f"YouTube ({video_id})"),
+                        "duration": data.get("lengthSeconds", 0),
+                        "thumbnail": "",
+                        "stream_url": chosen.get("url"),
+                        "mime": chosen.get("type", "audio/mp4")
+                    }
+        except Exception:
+            continue
+
+    # Jalur 3: yt-dlp langsung
+    ydl_opts = {
+        "format": "bestaudio[ext=m4a]/bestaudio/best",
+        "quiet": True,
+        "no_warnings": True,
+        "extractor_args": {"youtube": {"player_client": ["tv_embedded", "mediaconnect"]}}
+    }
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(YOUTUBE_WATCH + video_id, download=False)
+        return {
+            "id": info.get("id"),
+            "title": info.get("title"),
+            "duration": info.get("duration"),
+            "thumbnail": info.get("thumbnail"),
+            "stream_url": info.get("url"),
+            "mime": "audio/mp4"
+        }
 
 @app.route("/", methods=["GET"])
 def home():
@@ -56,34 +105,17 @@ def get_info():
     if not vid:
         return jsonify({"error": "Link YouTube tidak valid"}), 400
 
-    piped_data = fetch_from_piped(vid)
-    if piped_data:
+    try:
+        data = fetch_audio_source(vid)
         return jsonify({
-            "id": piped_data["id"],
-            "title": piped_data["title"],
-            "duration": piped_data["duration"],
-            "thumbnail": piped_data["thumbnail"],
+            "id": data["id"],
+            "title": data["title"],
+            "duration": data["duration"],
+            "thumbnail": data["thumbnail"],
             "audio_ready": True
         })
-
-    try:
-        ydl_opts = {
-            "format": "bestaudio[ext=m4a]/bestaudio/best",
-            "quiet": True,
-            "no_warnings": True,
-            "extractor_args": {"youtube": {"player_client": ["tv_embedded", "mediaconnect"]}}
-        }
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(f"https://youtube.com{vid}", download=False)
-            return jsonify({
-                "id": info.get("id"),
-                "title": info.get("title"),
-                "duration": info.get("duration"),
-                "thumbnail": info.get("thumbnail"),
-                "audio_ready": True
-            })
     except Exception as e:
-        return jsonify({"error": f"Server YouTube membatasi akses sementara: {str(e)}"}), 500
+        return jsonify({"error": f"Gagal mengambil audio YouTube: {str(e)}"}), 500
 
 @app.route("/api/stream", methods=["GET"])
 def stream_audio():
@@ -92,28 +124,11 @@ def stream_audio():
     if not vid:
         return "Invalid YouTube ID", 400
 
-    stream_url = None
-    mime_type = "audio/mp4"
-
-    piped_data = fetch_from_piped(vid)
-    if piped_data and piped_data.get("stream_url"):
-        stream_url = piped_data["stream_url"]
-        mime_type = piped_data.get("mime", "audio/mp4").split(";")[0]
-    else:
-        try:
-            ydl_opts = {
-                "format": "bestaudio[ext=m4a]/bestaudio/best",
-                "quiet": True,
-                "no_warnings": True,
-                "extractor_args": {"youtube": {"player_client": ["tv_embedded", "mediaconnect"]}}
-            }
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(f"https://youtube.com{vid}", download=False)
-                stream_url = info.get("url")
-        except Exception as e:
-            return str(e), 500
-
     try:
+        data = fetch_audio_source(vid)
+        stream_url = data["stream_url"]
+        mime_type = data.get("mime", "audio/mp4").split(";")[0]
+
         req_headers = {"User-Agent": "Mozilla/5.0"}
         if "Range" in request.headers:
             req_headers["Range"] = request.headers["Range"]
