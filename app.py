@@ -8,12 +8,12 @@ import yt_dlp
 app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}})
 
-PIPED_INSTANCES = [
+PIPED_API_INSTANCES = [
     "https://kavin.rocks",
     "https://adminforge.de",
     "https://projectsegfau.lt",
-    "https://projectsegfau.lt",
-    "https://r4fo.com"
+    "https://r4fo.com",
+    "https://smnz.de"
 ]
 
 def extract_video_id(url):
@@ -24,14 +24,13 @@ def extract_video_id(url):
 
 def fetch_from_piped(video_id):
     headers = {"User-Agent": "Mozilla/5.0"}
-    for base in PIPED_INSTANCES:
+    for base in PIPED_API_INSTANCES:
         try:
-            r = requests.get(f"{base}/streams/{video_id}", headers=headers, timeout=8)
+            r = requests.get(f"{base}/streams/{video_id}", headers=headers, timeout=6)
             if r.status_code == 200:
                 data = r.json()
                 audio_streams = data.get("audioStreams", [])
                 if audio_streams:
-                    # Pilih kualitas audio terbaik (m4a/webm)
                     m4a = [a for a in audio_streams if "mp4" in a.get("mimeType", "")]
                     chosen = sorted(m4a or audio_streams, key=lambda x: x.get("bitrate", 0), reverse=True)[0]
                     return {
@@ -40,8 +39,7 @@ def fetch_from_piped(video_id):
                         "duration": data.get("duration", 0),
                         "thumbnail": data.get("thumbnailUrl", ""),
                         "stream_url": chosen.get("url"),
-                        "mime": chosen.get("mimeType", "audio/mp4"),
-                        "source": base
+                        "mime": chosen.get("mimeType", "audio/mp4")
                     }
         except Exception:
             continue
@@ -49,7 +47,7 @@ def fetch_from_piped(video_id):
 
 @app.route("/", methods=["GET"])
 def home():
-    return jsonify({"status": "ok", "message": "iPad Karaoke Backend Ready (Piped + Fallback)!"})
+    return jsonify({"status": "ok", "message": "iPad Karaoke Backend Ready!"})
 
 @app.route("/api/info", methods=["GET"])
 def get_info():
@@ -68,7 +66,6 @@ def get_info():
             "audio_ready": True
         })
 
-    # Fallback ke yt-dlp jika semua instance Piped sibuk
     try:
         ydl_opts = {
             "format": "bestaudio[ext=m4a]/bestaudio/best",
