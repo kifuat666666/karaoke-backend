@@ -7,6 +7,20 @@ import yt_dlp
 app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}})
 
+def get_ydl_opts():
+    return {
+        "format": "bestaudio[ext=m4a]/bestaudio/best",
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android", "ios", "web_embedded"],
+                "player_skip": ["webpage", "configs", "js"]
+            }
+        }
+    }
+
 @app.route("/", methods=["GET"])
 def home():
     return jsonify({"status": "ok", "message": "iPad Karaoke Backend Ready!"})
@@ -17,14 +31,8 @@ def get_info():
     if not url:
         return jsonify({"error": "URL YouTube kosong"}), 400
 
-    ydl_opts = {
-        "format": "bestaudio[ext=m4a]/bestaudio/best",
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-    }
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        with yt_dlp.YoutubeDL(get_ydl_opts()) as ydl:
             info = ydl.extract_info(url, download=False)
             return jsonify({
                 "id": info.get("id"),
@@ -42,14 +50,8 @@ def stream_audio():
     if not url:
         return "Missing URL", 400
 
-    ydl_opts = {
-        "format": "bestaudio[ext=m4a]/bestaudio/best",
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-    }
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        with yt_dlp.YoutubeDL(get_ydl_opts()) as ydl:
             info = ydl.extract_info(url, download=False)
             stream_url = info.get("url")
             http_headers = info.get("http_headers", {})
